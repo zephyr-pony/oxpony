@@ -81,6 +81,11 @@ class WebPushSender(object):
         if not endpoint or not keys.get("p256dh") or not keys.get("auth"):
             return PushResult(False, error="订阅信息不完整")
 
+        # 出站审计（agent/egress.py）：推送打到订阅端点对应的推送服务商
+        from agent import egress as egress_log
+
+        egress_log.record("push", endpoint)
+
         info = {
             "endpoint": endpoint,
             "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]},

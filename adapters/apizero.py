@@ -18,6 +18,8 @@ from datetime import datetime
 
 import requests
 
+from agent import egress as egress_log
+
 BASE = "https://v1.apizero.cn/api/"
 TIMEOUT_SECONDS = 6
 CACHE_MAX = 256
@@ -154,6 +156,7 @@ class ApiZero:
         last_error = ""
         body = None
         headers = {"Authorization": "Bearer " + self.key}
+        egress_log.record("life", BASE)
         for _ in range(2):
             try:
                 if method == "GET":

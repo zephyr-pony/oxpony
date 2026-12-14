@@ -100,10 +100,10 @@ class _FakeEmbedder:
     def files_present(self):
         return True
 
-    def embed_opus(self, frames):
+    def embed_opus(self, frames, enroll=False):
         return list(self.vector)
 
-    def embed_pcm(self, pcm, sample_rate=16000):
+    def embed_pcm(self, pcm, sample_rate=16000, enroll=False):
         return list(self.vector)
 
 
@@ -1005,7 +1005,7 @@ def test_the_voiceprint_floor_follows_the_configured_seconds():
         _FakeWebSocket(), lambda *a, **k: {"reply": ""},
         wake_words=("小马",), identify_seconds=0.5,
     )
-    assert short.identify_frames == 8          # 500ms ÷ 60ms
+    assert short.identify_frames == 9          # 500ms ÷ 60ms，向上取整（8 帧只有 480ms）
     long_enough = device_ws_module.DeviceSession(
         _FakeWebSocket(), lambda *a, **k: {"reply": ""},
         wake_words=("小马",),
@@ -2119,6 +2119,32 @@ def test_abort_stops_the_turn_before_the_reply_is_spoken(monkeypatch):
 
     assert event["type"] == "tts"
     assert event["state"] == "stop"
+
+
+def test_abort_cancels_the_delayed_wake_ack():
+    """detect 后按取消（abort）：延后 0.7 秒的「在呢」也不该再冒出来。
+
+    abort 的语义是「别出声」，延后的唤醒应答必须一并撤掉（D158 评审补测）。
+    """
+    websocket = _FakeWebSocket()
+    session = device_ws_module.DeviceSession(
+        websocket, lambda *a, **k: {"reply": ""},
+        wake_words=("小马",), wake_ack="在呢，你说。", wake_ack_delay=0.7,
+    )
+
+    async def scenario():
+        session._start_wake_ack("小马")
+        assert session._gate_task is not None
+        await session._handle({"type": "abort"})
+        await asyncio.sleep(0.9)          # 超过 0.7 秒的延后窗口
+        assert session._gate_task is None
+
+    asyncio.run(scenario())
+
+    spoken = [p.get("text") for p in websocket.sent
+              if p.get("type") == "tts"
+              and p.get("state") in ("start", "sentence_start")]
+    assert spoken == []
 
 
 def test_wrong_token_is_rejected(monkeypatch):

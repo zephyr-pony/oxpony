@@ -23,8 +23,15 @@ import tempfile
 import time
 import os
 
+from agent import egress as egress_log
 from agent.speech import plain_text
 from config import TTS_EDGE_CONNECT_TIMEOUT, TTS_VOICE
+
+# edge-tts 的服务端点：账本「其它出站」要显示发给谁（agent/egress.py）
+EDGE_TTS_HOST = "speech.platform.bing.com"
+
+# edge-tts 的服务端点：账本「其它出站」要显示发给谁（D160）
+EDGE_TTS_HOST = "speech.platform.bing.com"
 
 
 class TTS:
@@ -87,6 +94,7 @@ class TTS:
         text = plain_text(text)
         if not text.strip():
             return
+        egress_log.record("tts", EDGE_TTS_HOST)
         communicate = edge_tts.Communicate(
             text, self.voice, connect_timeout=self.connect_timeout)
         async for chunk in communicate.stream():
@@ -131,6 +139,7 @@ class TTS:
 
     async def _synthesize(self, text, output_path):
         """异步合成语音到文件。"""
+        egress_log.record("tts", EDGE_TTS_HOST)
         communicate = edge_tts.Communicate(
             plain_text(text), self.voice, connect_timeout=self.connect_timeout)
         await communicate.save(output_path)

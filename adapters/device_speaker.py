@@ -15,14 +15,17 @@ from adapters import opus_codec
 
 SAMPLE_RATE = 16000
 MODEL_FILE = "speaker.onnx"
-# 默认要求 1 秒：登记样本越长越稳，短音频算出来的向量抖。
-# 但**判定**可以让调用方放宽（`min_seconds`）：2026-12-09 实测 0.5 秒也能分开
+# 登记（enroll）默认要求 1 秒：登记样本越长越稳，短音频算出来的向量抖，
+# 一次登记影响之后每一次判定，所以这里**不跟着判定门槛放宽**（2026-12-13 审查修正：
+# 以前 min_seconds 同时放宽了两条路，0.5 秒也能登记，和「少于 1 秒不登记」的约定冲突）。
+# **判定**可以让调用方放宽（`min_seconds`）：2026-12-09 实测 0.5 秒也能分开
 # 家人和陌生人（0.769 vs 0.17–0.23），0.3 秒才塌。
 MIN_SAMPLES = SAMPLE_RATE
 
 
 class SpeakerEmbedder:
-    def __init__(self, model_path, threads=1, min_seconds=None):
+    def __init__(self, model_path, threads=1, min_seconds=None,
+                 enroll_min_seconds=None):
         self.model_path = model_path or ""
         self.threads = max(1, int(threads or 1))
         # None = 默认 1 秒；给了就按调用方的下限（服务端判定用 DEVICE_SPEAKER_MIN_SECONDS）
@@ -30,6 +33,12 @@ class SpeakerEmbedder:
             self.min_samples = MIN_SAMPLES
         else:
             self.min_samples = max(1, int(float(min_seconds) * SAMPLE_RATE))
+        # 登记的下限独立：默认仍是 1 秒，不随判定门槛放宽。
+        if enroll_min_seconds is None:
+            self.enroll_min_samples = MIN_SAMPLES
+        else:
+            self.enroll_min_samples = max(
+                1, int(float(enroll_min_seconds) * SAMPLE_RATE))
         self._extractor = None
         self._lock = threading.RLock()
         self._import_ok = None
@@ -53,9 +62,13 @@ class SpeakerEmbedder:
                 self._import_ok = False
         return self._import_ok
 
-    def embed_pcm(self, pcm, sample_rate=SAMPLE_RATE):
-        """16-bit 小端 PCM → embedding 列表；太短或算不出来返回 None。"""
-        if not pcm or len(pcm) // 2 < self.min_samples:
+    def embed_pcm(self, pcm, sample_rate=SAMPLE_RATE, enroll=False):
+        """16-bit 小端 PCM → embedding 列表；太短或算不出来返回 None。
+
+        `enroll=True` 走登记的下限（默认 1 秒），判定走 `min_seconds` 那个。
+        """
+        min_samples = self.enroll_min_samples if enroll else self.min_samples
+        if not pcm or len(pcm) // 2 < min_samples:
             return None
         if sample_rate != SAMPLE_RATE:
             raise ValueError("声纹只接受 %d Hz，收到 %d" % (SAMPLE_RATE, sample_rate))
@@ -71,9 +84,9 @@ class SpeakerEmbedder:
                 return None
             return [float(value) for value in extractor.compute(stream)]
 
-    def embed_opus(self, frames):
+    def embed_opus(self, frames, enroll=False):
         """设备上行的 Opus 包 → embedding（解码 + 提取）。"""
-        return self.embed_pcm(opus_codec.decode_frames(frames))
+        return self.embed_pcm(opus_codec.decode_frames(frames), enroll=enroll)
 
     @property
     def dim(self):

@@ -21,3 +21,7 @@ infra
 *.log
 Thumbs.db
 .DS_Store
+# 本机构建时不该烤进镜像：compose 带内网地址/代理/HA 地址
+docker-compose.yml
+PROJECT_STATUS.md
+.pytest_cache

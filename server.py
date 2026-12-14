@@ -1,4 +1,4 @@
-"""家庭智能终端 - FastAPI 服务端（阶段 2 + 阶段 3 物品提醒）
+"""Oxpony（小牛马）- FastAPI 服务端（阶段 2 + 阶段 3 物品提醒）
 
 提供：
 - POST /api/voice  语音文件 → 识别+理解+回答（返回 mp3 音频 base64）
@@ -347,16 +347,9 @@ stt_lock = asyncio.Semaphore(1)
 # 临时音频文件保留目录（关闭时清理）
 _tmp_dir = None
 
-# 本地 .env（系统配置页只写白名单字段）
-# `.env` 的路径：默认在代码旁边（本机跑）。容器里没有可写的 `.env`（宿主机那份
-# 是 xiaoma:xiaoma 600，容器进程是另一个 uid，挂了也读不了/写不了），所以网页
-# 「设置」改的配置写进数据卷上的覆盖文件，启动时它优先于 `.env`。
-# 2026-12-08 实测踩到：以前 `_update_env` 直接写 `/app/.env`（容器内临时文件），
-# PATCH 返回 200，但重启就丢、宿主机那份根本没动。
-ENV_PATH = os.environ.get("ENV_PATH") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), ".env")
-# 网页保存的配置落在哪：数据卷里跟着备份走，重建容器不丢。
-# 只用 `ENV_PATH` 的键覆盖 `.env`，不在这个文件里写密钥。
+# 网页保存的配置落在哪：数据卷里跟着备份走，重建容器不丢（D155）。
+# 不写 `.env`——容器里那份属于宿主机另一个 uid，读不了也写不了；只收
+# CONFIG_FIELDS 白名单里的行为类配置，密钥进不来。
 CONFIG_OVERRIDE_PATH = os.environ.get("CONFIG_OVERRIDE_PATH") or os.path.join(
     os.environ.get("DATA_DIR") or os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "data"),
@@ -433,6 +426,19 @@ def _coerce_config_value(key, value):
     return text
 
 
+def _env_quote(value):
+    """值带 `#` 时加双引号包起来：不加会被 dotenv 当成行内注释。
+
+    `WAKE_ACK_TEXT=在呢 #重要` 这类值，保存返回 200、重启读回却是「在呢」——
+    「改了却说没改」（2026-12-13 审查）。dotenv 对双引号内的 `#` 不当注释；
+    `\n` 已在 _coerce_config_value 拦掉，这里再转义引号防拆包。
+    """
+    text = str(value)
+    if "#" not in text:
+        return text
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _update_env(updates):
     """把白名单配置写进覆盖文件（`CONFIG_OVERRIDE_PATH`），不碰 `.env`。
 
@@ -454,23 +460,26 @@ def _update_env(updates):
             if stripped and not stripped.startswith("#") and "=" in line:
                 key = line.split("=", 1)[0].strip()
                 if key in remaining:
-                    output.append(f"{key}={remaining.pop(key)}")
+                    output.append(f"{key}={_env_quote(remaining.pop(key))}")
                     continue
             output.append(line)
 
         for key, value in remaining.items():
-            output.append(f"{key}={value}")
+            output.append(f"{key}={_env_quote(value)}")
 
         text = "\n".join(output).rstrip() + "\n"
         folder = os.path.dirname(CONFIG_OVERRIDE_PATH)
         if folder:
             os.makedirs(folder, exist_ok=True)
-        # 原地写：这份文件自己持有，没有绑定挂载的 inode 问题；顺手 fsync，
-        # 免得断电丢最后一次保存（这台机器刚出过 Kernel-Power 41）。
-        with open(CONFIG_OVERRIDE_PATH, "w", encoding="utf-8") as handle:
+        # 临时文件 + os.replace 原子替换：先截断再写的话，「截断后、写完前」
+        # 断电（这台机器刚出过 Kernel-Power 41）会让覆盖文件半截甚至清空，
+        # 设置静默回落 `.env` 旧值。覆盖文件在数据卷上，同目录替换没有跨设备问题。
+        tmp = CONFIG_OVERRIDE_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        os.replace(tmp, CONFIG_OVERRIDE_PATH)
 
 
 def _safe_config():
@@ -1243,7 +1252,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="家庭智能终端",
+    title="Oxpony · 小马",
     lifespan=lifespan,
     # 公网/隧道入口下不暴露接口文档，避免 schema 泄露
     docs_url=None,
@@ -1891,8 +1900,12 @@ async def device_voice_ws(websocket: WebSocket):
         return {"speaker_id": match["name"], "name": match["name"]}
 
     def enroll(name, frames):
-        """用这一轮的录音登记一个人。名字由模型从用户原话里取。"""
-        embedding = speaker_embedder.embed_opus(frames)
+        """用这一轮的录音登记一个人。名字由模型从用户原话里取。
+
+        登记走独立的 1 秒下限（D158 只放宽了**判定**）：短样本登记进去的向量抖，
+        会影响之后每一次判定。
+        """
+        embedding = speaker_embedder.embed_opus(frames, enroll=True)
         if not embedding:
             raise RuntimeError("这段太短，没听够一秒")
         result = speakers.enroll(name, embedding)

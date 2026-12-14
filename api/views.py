@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from agent import thinking, usage as usage_log
+from agent import egress as egress_log
 from agent import lifespan as life
 from domain.space import list_spaces, space_paths
 
@@ -659,8 +660,9 @@ def runtime_sync(srv, data_dir=None, print_dir=None):
     core_bytes = 0
     for name in ("memory.db", "items.db", "tasks.db", "facts.db",
                  "agent.db", "push.db", "prints.db", "dialogue.db",
-                 "thinking.jsonl", "usage.jsonl", "distill_state.json",
-                 "profile_mine_state.json"):
+                 "docs.db", "speakers.db",
+                 "thinking.jsonl", "usage.jsonl", "egress.jsonl",
+                 "distill_state.json", "profile_mine_state.json"):
         path = os.path.join(data_dir, name)
         try:
             core_bytes += os.path.getsize(path)
@@ -734,6 +736,13 @@ def ledger_sync(srv, space):
             lambda: len(store.list_entities() or []))
         add("events", "事件流水（门锁 / 提醒）",
             getattr(store, "count_events", None))
+        # agent.db 里还有这几类用户数据，账本要和导出口径一致（2026-12-13 审查）
+        add("vehicles", "车辆登记（限行用）",
+            lambda: len(store.list_vehicles() or []))
+        add("rules", "限行规则记录（含未采纳）",
+            lambda: len(store.list_rules() or []))
+        add("proposals", "提案 / 审计流水",
+            lambda: len(store.list_proposals(limit=100000) or []))
     add("dialogue", "对话原文（会自动过期）",
         getattr(assistant.dialogue, "count", None))
     # DocService 没有 count，真正记账的是它包着的 store
@@ -744,6 +753,9 @@ def ledger_sync(srv, space):
     # 声纹库是进程级的，只服务默认空间（D110 的网页入口也只做默认空间）
     if space.id == srv.DEFAULT_SPACE_ID:
         add("speakers", "登记过声音的人", getattr(srv.speakers, "count", None))
+    push_store = getattr(srv, "push_store", None)
+    add("push", "推送订阅（浏览器通知）",
+        getattr(push_store, "count_active", None))
 
     try:
         usage = usage_log.summary(30)
@@ -754,6 +766,10 @@ def ledger_sync(srv, space):
          "tokens": row.get("total") or 0}
         for row in (usage.get("hosts") or [])
     ]
+    try:
+        egress = egress_log.summary(30)
+    except Exception:
+        egress = {}
     return {
         "ok": True,
         "version": srv.config.APP_VERSION,
@@ -769,6 +785,12 @@ def ledger_sync(srv, space):
             "cost": usage.get("cost"),
             "priced": bool((usage.get("price") or {}).get("priced")),
             "currency": (usage.get("price") or {}).get("currency") or "元",
+            # LLM 之外的出站（TTS / 天气 / 搜索 / 高德 / 推送…）：agent/egress.py
+            "egress": {
+                "days": egress.get("days_window") or 30,
+                "total": egress.get("total") or 0,
+                "rows": egress.get("rows") or [],
+            },
         },
         "never_leaves": [{"what": what, "why": why}
                          for what, why in _NEVER_LEAVES],
@@ -807,6 +829,7 @@ def export_sync(space):
     name = "xiaoma-export-%s-%s.zip" % (space.id, stamp)
     zpath = os.path.join(folder, name)
 
+    skipped = []
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
         for key in _EXPORT_DB_KEYS:
             src = paths.get(key)
@@ -815,8 +838,12 @@ def export_sync(space):
             snap = os.path.join(folder, "snap-%s.db" % key)
             try:
                 _snapshot_db(src, snap)
-            except (sqlite3.Error, OSError):
-                continue          # 单个库坏了不该让整包失败
+            except (sqlite3.Error, OSError) as exc:
+                # 单个库坏了不该让整包失败，但也不许静默——用户要知道少了哪个
+                skipped.append(key)
+                print("⚠️ 导出：%s.db 快照失败，没进包（%s）" % (key, exc),
+                      flush=True)
+                continue
             zf.write(snap, "db/%s.db" % key)
             try:
                 os.remove(snap)
@@ -837,7 +864,9 @@ def export_sync(space):
             "docs/  知识库里的原件（说明书、保修单）\n\n"
             "没有放进来的：原始录音（本来就不存）、声纹原始音频（只存向量）、\n"
             "打印原件（体积大，在打印目录里单独取）。\n"
-            % (_version_text(), space.id),
+            % (_version_text(), space.id)
+            + ("本次跳过（备份出错，建议重导）：%s\n" % "、".join(skipped)
+               if skipped else ""),
         )
     return folder, name
 

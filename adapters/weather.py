@@ -10,6 +10,8 @@ from datetime import datetime
 
 import requests
 
+from agent import egress as egress_log
+
 logger = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 8
@@ -335,6 +337,7 @@ class Weather:
 
     def _qw_get(self, path, location_id):
         url = "https://%s/%s" % (self.api_host, path.lstrip("/"))
+        egress_log.record("weather", url)
         resp = requests.get(
             url, params={"key": self.api_key, "location": location_id},
             timeout=TIMEOUT_SECONDS,
@@ -425,6 +428,7 @@ class Weather:
                 continue
             seen.add(candidate)
             try:
+                egress_log.record("weather", "geocoding-api.open-meteo.com")
                 resp = requests.get(
                     "https://geocoding-api.open-meteo.com/v1/search",
                     params={"name": candidate, "count": 5, "language": "zh", "format": "json"},
@@ -461,6 +465,7 @@ class Weather:
             "forecast_days": max(FORECAST_DAYS + 1, 7),
             "language": "zh",
         }
+        egress_log.record("weather", "api.open-meteo.com")
         resp = requests.get(
             "https://api.open-meteo.com/v1/forecast",
             params=params, timeout=TIMEOUT_SECONDS,

@@ -34,10 +34,49 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
-  publish:
+  # 测试门槛：打 tag 前那个 commit 测试挂了也照发镜像的事不能发生（2026-12-13 审查）。
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装测试依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci.txt
+
+      - name: 跑测试
+        run: pytest tests -q
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 先验 CHANGELOG 再构建：以前是先推镜像（含 latest）才校验，缺节时
+      # job 失败但 latest 已经被无声更新（2026-12-13 审查）。
+      - name: 校验 CHANGELOG 有这一版，顺手备好 Release 说明
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION" '
+            $0 ~ "^## " v "([ ]|$)" { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "CHANGELOG 里没有 $VERSION 这一节，先补上再发版。" >&2
+            exit 1
+          fi
+          {
+            echo ""
+            echo "容器镜像：\`${{ env.IMAGE }}:${VERSION}\`（也打了 \`latest\`）"
+          } >> release-notes.md
 
       - uses: docker/setup-buildx-action@v3
 
@@ -73,24 +112,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
-
-      - name: 从 CHANGELOG 取这一版的说明
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          awk -v v="$VERSION" '
-            $0 ~ "^## " v "([ ]|$)" { found = 1; next }
-            found && /^## / { exit }
-            found { print }
-          ' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
-            echo "CHANGELOG 里没有 $VERSION 这一节，先补上再发版。" >&2
-            exit 1
-          fi
-          {
-            echo ""
-            echo "容器镜像：\`${{ env.IMAGE }}:${VERSION}\`（也打了 \`latest\`）"
-          } >> release-notes.md
 
       - name: 建 Release
         if: startsWith(github.ref, 'refs/tags/v')

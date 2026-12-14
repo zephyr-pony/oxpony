@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>家庭智能终端 · 小马</title>
+<title>Oxpony · 小马</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#faf4ea">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
@@ -3290,10 +3290,17 @@ html, body {
         var name = h.host && h.host !== '未记录' ? h.host : '升级前的调用';
         return esc(name) + ' ×' + h.calls;
       }).join('、');
+      // LLM 之外的出站（TTS / 天气 / 搜索 / 高德 / 推送…），agent/egress.py 记账
+      var eg = out.egress || {};
+      var egRows = (eg.rows || []).map(function(r) {
+        return esc(r.label || r.kind) + '→' + esc(r.host) + ' ×' + r.calls;
+      }).join('、');
       ledgerOut.innerHTML = '<div>最近 ' + esc(out.days || 30) +
         ' 天向外发：<b>' + esc(out.calls || 0) + '</b> 次（今天 ' +
         esc(out.today_calls || 0) + ' 次，共 ' + esc(out.tokens || 0) +
-        ' token）</div><div>发给：' + (hosts || '还没有记录') + '</div>';
+        ' token）</div><div>发给：' + (hosts || '还没有记录') + '</div>' +
+        '<div>其它出站（近 ' + esc(eg.days || 30) + ' 天 <b>' +
+        esc(eg.total || 0) + '</b> 次）：' + (egRows || '还没有记录') + '</div>';
       var never = (d.never_leaves || []).map(function(x) {
         return '<div class="ok">✔ ' + esc(x.what) + '：' + esc(x.why) + '</div>';
       }).join('');

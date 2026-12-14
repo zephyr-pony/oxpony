@@ -15,6 +15,8 @@ import time
 
 import requests
 
+from agent import egress as egress_log
+
 AMAP_BASE = "https://restapi.amap.com/v3"
 TIMEOUT_SECONDS = 6
 BUS_TTL = 6 * 3600
@@ -202,6 +204,7 @@ class Amap:
 
         last_error = ""
         data = None
+        egress_log.record("amap", base or AMAP_BASE)
         for _ in range(2):
             try:
                 response = requests.get(

@@ -494,7 +494,6 @@ def test_config_update_writes_env(monkeypatch, tmp_path):
     env_path.write_text(
         "# comment\nTTS_VOICE=old\nLLM_API_KEY=secret\n", encoding="utf-8"
     )
-    monkeypatch.setattr(server, "ENV_PATH", str(env_path))
     # 配置写的是覆盖文件，不是 .env —— 后者在容器里属于另一个 uid
     override = tmp_path / "config-override.env"
     monkeypatch.setattr(server, "CONFIG_OVERRIDE_PATH", str(override))
@@ -516,6 +515,46 @@ def test_config_update_writes_env(monkeypatch, tmp_path):
     # 原 .env 一个字没动
     assert env_path.read_text(encoding="utf-8") == (
         "# comment\nTTS_VOICE=old\nLLM_API_KEY=secret\n")
+
+
+def test_config_value_with_hash_survives_a_restart(monkeypatch, tmp_path):
+    """值里的「 #」必须加引号：不加会被 dotenv 当行内注释，「改了却说没改」。"""
+    monkeypatch.setattr(server, "API_TOKEN", "secret")
+    override = tmp_path / "config-override.env"
+    monkeypatch.setattr(server, "CONFIG_OVERRIDE_PATH", str(override))
+    client = TestClient(server.app)
+
+    response = client.patch(
+        "/api/config",
+        headers={"Authorization": "Bearer secret"},
+        json={"values": {"WAKE_ACK_TEXT": "在呢 #重要"}},
+    )
+
+    assert response.status_code == 200
+    # dotenv 读回来的值必须和保存的一致（引号是写文件时的实现细节）
+    from dotenv import dotenv_values
+
+    assert dotenv_values(str(override))["WAKE_ACK_TEXT"] == "在呢 #重要"
+
+
+def test_config_value_with_hash_survives_a_restart(monkeypatch, tmp_path):
+    """值里的「 #」必须加引号：不加会被 dotenv 当行内注释，「改了却说没改」。"""
+    monkeypatch.setattr(server, "API_TOKEN", "secret")
+    override = tmp_path / "config-override.env"
+    monkeypatch.setattr(server, "CONFIG_OVERRIDE_PATH", str(override))
+    client = TestClient(server.app)
+
+    response = client.patch(
+        "/api/config",
+        headers={"Authorization": "Bearer secret"},
+        json={"values": {"WAKE_ACK_TEXT": "在呢 #重要"}},
+    )
+
+    assert response.status_code == 200
+    # dotenv 读回来的值必须和保存的一致（加引号只是写文件时的实现细节）
+    from dotenv import dotenv_values
+
+    assert dotenv_values(str(override))["WAKE_ACK_TEXT"] == "在呢 #重要"
 
 
 def test_config_tts_backend_accepts_known_choices_only(monkeypatch, tmp_path):

@@ -1,4 +1,4 @@
-"""家庭智能终端 - CLI 主程序（阶段 1 交互入口，复用 assistant 编排）"""
+"""Oxpony（小牛马）- CLI 主程序（阶段 1 交互入口，复用 assistant 编排）"""
 import os
 import sys
 import traceback
@@ -105,7 +105,7 @@ def main():
     wake_mode = any(arg in ("wake", "--wake", "-w") for arg in sys.argv[1:])
 
     print("=" * 50)
-    print("  家庭智能终端 v0.1 (CLI)")
+    print("  Oxpony · 小马 (CLI)")
     print("=" * 50)
 
     # --- 初始化各模块 ---
@@ -122,14 +122,14 @@ def main():
     print(f"\n📦 记忆库已有 {memory.count()} 条记忆")
 
     if wake_mode:
-        tts.speak("家庭智能终端已启动，说小马唤醒我。")
+        tts.speak("小马已启动，说小马唤醒我。")
         try:
             run_wake_loop(assistant, stt, tts)
         except KeyboardInterrupt:
             print("\n\n再见！")
         return
 
-    tts.speak("家庭智能终端已启动，随时可以跟我说话。")
+    tts.speak("小马已启动，随时可以跟我说话。")
 
     # --- 主循环 ---
     print("\n" + "-" * 50)

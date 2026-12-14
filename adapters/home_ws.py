@@ -104,6 +104,9 @@ async def run_event_stream(client, watched, on_event, log=None):
     attempt = 0
     while True:
         try:
+            from agent import egress as egress_log
+
+            egress_log.record("home", url)
             async with aiohttp.ClientSession() as session:
                 await _subscribe(session, url, token, watched, on_event)
             attempt = 0

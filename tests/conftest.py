@@ -19,6 +19,8 @@ def _no_home_gateway(monkeypatch):
     monkeypatch.setattr("agent.thinking.ENABLED", False)
     # 用量记录同理（data/usage.jsonl）：测试调用假 LLM 也不该往仓库 data/ 里写
     monkeypatch.setattr("agent.usage.ENABLED", False)
+    # 出站审计（data/egress.jsonl）同理：测试里搜索/天气这些出站点不打真实日志
+    monkeypatch.setattr("agent.egress.ENABLED", False)
     # 对话记录（D84）同理：默认不建库、不记；要测记录行为的用例自己传
     # DialogueStore(":memory:", enabled=True)
     monkeypatch.setattr("domain.dialogue.DIALOGUE_ENABLED", 0)

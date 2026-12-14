@@ -25,6 +25,7 @@ from urllib.parse import urljoin
 import requests
 
 from adapters import web
+from agent import egress as egress_log
 from config import DOC_MAX_MB, DOC_MAX_PAGES
 TIMEOUT_SECONDS = 30
 # OCR 前把整页图缩到这个宽度：小米那种 5261px 的原图 OCR 又慢又没必要
@@ -245,6 +246,7 @@ def _ocr_images(urls, start_page=1):
 def _download(url):
     """只抓公网、限制大小、带超时；返回 (bytes, content_type, final_url)。"""
     limit = DOC_MAX_MB * 1024 * 1024
+    egress_log.record("fetch", url)
     try:
         response = requests.get(
             url, timeout=TIMEOUT_SECONDS, stream=True,

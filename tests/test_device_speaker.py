@@ -78,3 +78,22 @@ def test_wrong_sample_rate_is_rejected(monkeypatch):
     embedder = _embedder(monkeypatch, _FakeExtractor())
     with pytest.raises(ValueError):
         embedder.embed_pcm(b"\x00\x00" * 16000, sample_rate=24000)
+
+
+def test_enroll_floor_does_not_follow_the_identify_floor(monkeypatch):
+    """D158 放宽的是**判定**（0.5 秒），登记仍要 1 秒（2026-12-13 审查修正）。
+
+    短样本登记进去的向量抖，会污染之后每一次判定；所以判定放行 0.5 秒、
+    登记依然拒收，直到攒够 1 秒。
+    """
+    embedder = device_speaker.SpeakerEmbedder("/nowhere/speaker.onnx", min_seconds=0.5)
+    monkeypatch.setattr(embedder, "available", lambda: True)
+    monkeypatch.setattr(embedder, "_load", lambda: _FakeExtractor())
+
+    half_second = b"\x00\x00" * 8000        # 0.5 秒
+    full_second = b"\x00\x00" * 16000       # 1 秒
+    # 判定：0.5 秒放行
+    assert embedder.embed_pcm(half_second) == [0.1, 0.2, 0.3]
+    # 登记：同样 0.5 秒拒收，1 秒才给
+    assert embedder.embed_pcm(half_second, enroll=True) is None
+    assert embedder.embed_pcm(full_second, enroll=True) == [0.1, 0.2, 0.3]

@@ -14,6 +14,8 @@ import time
 
 import requests
 
+from agent import egress as egress_log
+
 BUS_BASE = "https://v1.apizero.cn/api/bus-realtime"
 TIMEOUT_SECONDS = 6
 STATION_TTL = 24 * 3600
@@ -161,6 +163,7 @@ class BusRealtime:
 
         last_error = ""
         body = None
+        egress_log.record("bus", BUS_BASE)
         for _ in range(2):
             try:
                 response = requests.post(

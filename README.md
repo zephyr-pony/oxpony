@@ -122,8 +122,8 @@ Agent：LLM 按 function calling 自主决策调哪个工具
 
 ```bash
 # 1. 克隆并进入目录
-git clone <你的仓库地址>
-cd 家庭智能终端
+git clone https://github.com/zephyr-pony/oxpony.git
+cd oxpony
 
 # 2. 创建虚拟环境，按需要装依赖（三份可以叠加，也可以一次装全）
 python -m venv .venv
@@ -311,18 +311,18 @@ docker compose up -d --build
 
 ```bash
 # 1. 识别（WAV → 文本）
-curl -X POST http://127.0.0.1:8200/api/asr \
+curl -X POST http://127.0.0.1:8208/api/asr \
   -H "Authorization: Bearer $TOKEN" \
   -F "file=@utterance.wav;type=audio/wav"
 
 # 2. 合成（文本 → mp3 字节）
-curl -X POST http://127.0.0.1:8200/api/tts \
+curl -X POST http://127.0.0.1:8208/api/tts \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"好的，已记下"}' --output reply.mp3
 
 # 3. 把整句交给 Agent（ask_xiaoma 的后端）
-curl -X POST http://127.0.0.1:8200/api/ask \
+curl -X POST http://127.0.0.1:8208/api/ask \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text":"明天提醒我交电费","client_id":"xiaozhi-001"}'
@@ -337,7 +337,7 @@ curl -X POST http://127.0.0.1:8200/api/ask \
 小智服务端（或别的 MCP 客户端）作为 **MCP 客户端**，出站连到小马，把小马注册成一个工具 `ask_xiaoma`：
 
 ```
-ws://<小马 IP>:8200/mcp_endpoint/mcp/?token=<MCP_TOKEN>
+ws://<小马 IP>:8208/mcp_endpoint/mcp/?token=<MCP_TOKEN>
 ```
 
 > 客厅设备 2026-11-30 起不再经过这里（设备语音直接走 `/xiaozhi/v1`），这个接入点留给外部客户端；
@@ -439,6 +439,7 @@ iPhone 的限制：必须在 iOS 16.4+，且只能从「添加到主屏幕」的
 | `MEMORY_DB_PATH` | `<DATA_DIR>/memory.db` | 记忆库位置（一般不用改） |
 | `ITEMS_DB_PATH` | `<DATA_DIR>/items.db` | 物品库位置 |
 | `AGENT_DB_PATH` | `<DATA_DIR>/agent.db` | 实体 / 待澄清动作 / 提案库位置 |
+| `SPEAKERS_DB_PATH` | `<DATA_DIR>/speakers.db` | 声纹库位置（只存名字 + embedding，不存原始录音） |
 | `TASKS_DB_PATH` | `<DATA_DIR>/tasks.db` | 任务 / 提醒库位置 |
 | `FACTS_DB_PATH` | `<DATA_DIR>/facts.db` | 结构化事实库位置 |
 | `PENDING_ACTION_TTL_SECONDS` | `1800` | 待澄清动作过期时间（秒） |
@@ -763,8 +764,9 @@ Web Push 也走同一个入口（见上一节）。
 - [ ] 软提醒真机验收：聊到相关话题时是否顺口提、白天是否不再播报、20:30 是否兜底
 - [ ] 门锁异常 / 门未关真机验证（异常事件还没被真实触发过，目前只有单测）
 - [ ] 传感器事件（水浸 / 烟感 / 门磁）真机验证，等传感器到位
-- [ ] 本地路由「完成 / 改期 / 取消 / 改任务」那一版（D153）：代码和护栏已就绪，模型还在训练与验收；
-  **训完之前不要把这四个工具加进 `LOCAL_ROUTER_TOOLS`**
+- [ ] 本地路由「完成 / 改期 / 取消 / 改任务」（D153）：**已闭环，结论是不采用**——
+  2B 带 18 个工具会伤 fact_search（70/70 → 52/70）。清单喂入与 `task_id` 护栏保留；
+  **不要把这四个工具加进 `LOCAL_ROUTER_TOOLS`**（代码默认值已回 14 个）
 - [ ] Android App / 小程序
 - [ ] 多空间认人：声纹 / 设备归属 → `space_id`（手动路由已就绪，见 D71），再做多家庭成员权限
 - [ ] 本地兜底（D97）：连接失败切本地模型并明说——方向已定，先搁置

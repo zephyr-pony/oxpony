@@ -17,6 +17,8 @@ from urllib.parse import quote, urlparse
 
 import requests
 
+from agent import egress as egress_log
+
 TIMEOUT_SECONDS = 15
 MAX_BYTES = 1024 * 1024
 MAX_TEXT_CHARS = 6000
@@ -136,6 +138,7 @@ def fetch(url, max_chars=MAX_TEXT_CHARS):
     if cached and time.time() - cached[0] < CACHE_SECONDS:
         return cached[1]
 
+    egress_log.record("fetch", url)
     try:
         response = requests.get(
             url, headers=_HEADERS, timeout=TIMEOUT_SECONDS, stream=True,
@@ -173,6 +176,7 @@ def fetch(url, max_chars=MAX_TEXT_CHARS):
 def _search_bing(query, n):
     """必应中国站：国内直连可用，结果页结构稳定。"""
     url = "https://cn.bing.com/search?q=" + quote(query) + "&setlang=zh-CN"
+    egress_log.record("search", "cn.bing.com")
     try:
         response = requests.get(
             url, headers=_HEADERS, timeout=TIMEOUT_SECONDS, proxies=_proxies()
@@ -209,6 +213,7 @@ def _search_baidu(query, n):
     摘要拿不到就留空，不拿推广位凑数。
     """
     url = "https://www.baidu.com/s?wd=" + quote(query) + "&ie=utf-8&rn=%d" % n
+    egress_log.record("search", "www.baidu.com")
     try:
         response = requests.get(
             url, headers=_HEADERS, timeout=TIMEOUT_SECONDS, proxies=_proxies()
@@ -265,6 +270,7 @@ def _search_google(query, n):
         return []
 
     try:
+        egress_log.record("search", "www.googleapis.com")
         response = requests.get(
             "https://www.googleapis.com/customsearch/v1",
             params={"key": key, "cx": cx, "q": query, "num": n, "hl": "zh-CN"},
@@ -293,6 +299,7 @@ def _search_google(query, n):
 def _search_ddg(query, n):
     """DuckDuckGo 的免密钥 HTML 版；被限流时返回空，由上层换引擎。"""
     url = "https://html.duckduckgo.com/html/?q=" + quote(query)
+    egress_log.record("search", "html.duckduckgo.com")
     try:
         response = requests.get(
             url, headers=_HEADERS, timeout=TIMEOUT_SECONDS, proxies=_proxies()

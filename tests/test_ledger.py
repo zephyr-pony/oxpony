@@ -35,6 +35,9 @@ def _prepare(monkeypatch, token="secret"):
     monkeypatch.setattr(server, "API_TOKEN", token)
     monkeypatch.setattr(server, "assistant", _LedgerAssistant())
     monkeypatch.setattr(server, "speakers", Speakers(":memory:"))
+    # 推送订阅计数用内存桩：别碰仓库 data/ 里的 push.db
+    monkeypatch.setattr(server, "push_store",
+                        SimpleNamespace(count_active=lambda space_id=None: 2))
     return {"Authorization": "Bearer " + token}
 
 
@@ -70,6 +73,111 @@ def test_ledger_says_what_is_local_and_what_leaves(monkeypatch):
     assert "原始录音" in never and "声纹 embedding" in never
     assert isinstance(data["outbound"]["hosts"], list)
     assert data["outbound"]["days"] >= 1
+    # LLM 之外的出站（agent/egress.py）：结构要在，docs/egress.md 的自验靠它
+    egress = data["outbound"]["egress"]
+    assert egress["days"] >= 1
+    assert isinstance(egress["total"], int)
+    assert isinstance(egress["rows"], list)
+
+
+def test_export_notes_databases_it_had_to_skip(monkeypatch, tmp_path):
+    """导出时单个库快照失败：README.txt 要写明跳过了哪个，不许静默缺库。"""
+    headers = _prepare(monkeypatch)
+    for name in ("memory.db", "items.db"):
+        conn = sqlite3.connect(str(tmp_path / name))
+        conn.commit()
+        conn.close()
+
+    monkeypatch.setattr(
+        api_views, "space_paths",
+        lambda _sid: {"memory": str(tmp_path / "memory.db"),
+                      "items": str(tmp_path / "items.db")})
+    original = api_views._snapshot_db
+
+    def flaky(src, dst):
+        if "items" in os.path.basename(src):
+            raise sqlite3.Error("模拟快照失败")
+        return original(src, dst)
+
+    monkeypatch.setattr(api_views, "_snapshot_db", flaky)
+    client = TestClient(server.app)
+
+    resp = client.get("/api/export", headers=headers)
+    assert resp.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "db/memory.db" in archive.namelist()
+    assert "db/items.db" not in archive.namelist()
+    assert "items" in archive.read("README.txt").decode("utf-8")
+    # LLM 之外的出站（agent/egress.py）：结构要在，账本靠它自证 docs/egress.md
+    egress = data["outbound"]["egress"]
+    assert egress["days"] >= 1
+    assert isinstance(egress["total"], int)
+    assert isinstance(egress["rows"], list)
+
+
+def test_export_notes_databases_it_had_to_skip(monkeypatch, tmp_path):
+    """导出时单个库快照失败：README.txt 要写明跳过了哪个，不许静默缺库。"""
+    headers = _prepare(monkeypatch)
+    for name in ("memory.db", "items.db"):
+        conn = sqlite3.connect(str(tmp_path / name))
+        conn.commit()
+        conn.close()
+
+    monkeypatch.setattr(
+        api_views, "space_paths",
+        lambda _sid: {"memory": str(tmp_path / "memory.db"),
+                      "items": str(tmp_path / "items.db")})
+    original = api_views._snapshot_db
+
+    def flaky(src, dst):
+        if "items" in os.path.basename(src):
+            raise sqlite3.Error("模拟快照失败")
+        return original(src, dst)
+
+    monkeypatch.setattr(api_views, "_snapshot_db", flaky)
+    client = TestClient(server.app)
+
+    resp = client.get("/api/export", headers=headers)
+    assert resp.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "db/memory.db" in archive.namelist()
+    assert "db/items.db" not in archive.namelist()
+    assert "items" in archive.read("README.txt").decode("utf-8")
+    # LLM 之外的出站也记账（agent/egress.py）：结构和数字口径都要在
+    egress = data["outbound"]["egress"]
+    assert egress["days"] >= 1
+    assert isinstance(egress["total"], int)
+    assert isinstance(egress["rows"], list)
+
+
+def test_export_notes_databases_it_had_to_skip(monkeypatch, tmp_path):
+    """导出时单个库快照失败：README.txt 要写明跳过了哪个，不许静默缺库。"""
+    headers = _prepare(monkeypatch)
+    for name in ("memory.db", "items.db"):
+        conn = sqlite3.connect(str(tmp_path / name))
+        conn.commit()
+        conn.close()
+
+    monkeypatch.setattr(
+        api_views, "space_paths",
+        lambda _sid: {"memory": str(tmp_path / "memory.db"),
+                      "items": str(tmp_path / "items.db")})
+    original = api_views._snapshot_db
+
+    def flaky(src, dst):
+        if "items" in os.path.basename(src):
+            raise sqlite3.Error("模拟快照失败")
+        return original(src, dst)
+
+    monkeypatch.setattr(api_views, "_snapshot_db", flaky)
+    client = TestClient(server.app)
+
+    resp = client.get("/api/export", headers=headers)
+    assert resp.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    assert "db/memory.db" in archive.namelist()
+    assert "db/items.db" not in archive.namelist()
+    assert "items" in archive.read("README.txt").decode("utf-8")
 
 
 def test_export_zips_a_consistent_snapshot(monkeypatch, tmp_path):

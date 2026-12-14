@@ -97,8 +97,10 @@ EMPTY_SPEECH_REPLY = "没听清，再说一遍？"
 # 没认出声纹、又选了 brief 策略时回的那一句（D110）
 UNKNOWN_SPEAKER_REPLY = "没听出是谁，先不聊了。"
 # 声纹至少要这么久才算得准：不到 1 秒的「关灯」音素太少，认不出很正常，不能据此
-# 把人挡掉（D88 的已知风险：短句准确率明显低）。按 60ms 一帧取整。
-MIN_IDENTIFY_FRAMES = max(1, 1000 // FRAME_MS)
+# 把人挡掉（D88 的已知风险：短句准确率明显低）。60ms 一帧，**向上取整**：
+# 1000ms 要 17 帧而不是 16（16 帧只有 960ms，embedder 会把它当「太短」拒掉，
+# 边界上会出现「闸门觉得够长、声纹算不出来」的静默拦截）。
+MIN_IDENTIFY_FRAMES = max(1, -(-1000 // FRAME_MS))
 # 「记住我的声音」这类话不能被声纹门槛挡住：先有鸡还是先有蛋——新来的人还没登记，
 # 认不出就被 ignore 掉，就永远登记不上（D110）。
 ENROLL_HINTS = ("记住我的声音", "记下我的声音", "录入我的声音", "登记我的声音")
@@ -111,8 +113,10 @@ WAKE_ACK_REPEAT_SECONDS = 5
 # 因此一句话也听不到。只喊一声「小马」就等的，照旧在延后之后应答。
 WAKE_ACK_DELAY_SECONDS = 0.7
 # 「已经有人开始说话了」的判据：VAD 累计语音时长到这么多就认为不是干等。
-# 太短会被开门声/咳嗽骗过（那一轮反正还会再验一次声纹，代价只是少一句「在呢」）。
-WAKE_GATE_SPEECH_MS = 200
+# 必须不小于起一轮的门槛（device_vad.MIN_SPEECH_MS = 250）：闸门只压应答、
+# 不起轮，如果比它还短，200–250ms 的开门声/咳嗽会让「在呢」没了、一轮也不起
+# ——彻底沉默。取齐后这类噪声仍压掉应答，但那一轮会起、声纹会判（2026-12-13 审查）。
+WAKE_GATE_SPEECH_MS = 250
 # 多终端抢答（D100）：几台终端听到同一句唤醒词时只让第一台应答，其他同步闭嘴。
 # 窗口只覆盖「同一句话」——2 秒后再报唤醒的是另一次搭话，不该被压下去。
 WAKE_ARBITRATION_SECONDS = 2.0
@@ -481,13 +485,13 @@ class DeviceSession:
         # 唤醒应答延后多久（D158）；0 = 一唤醒就说，退回旧行为
         self.wake_ack_delay = max(0.0, float(wake_ack_delay or 0.0))
         # 声纹判定要多少音频（秒）：短于这个时长就认不出，按「认不出」处理。
-        # None = 起一轮时仍用模块常量 MIN_IDENTIFY_FRAMES（1 秒）。
+        # None = 起一轮时仍用模块常量 MIN_IDENTIFY_FRAMES（1 秒）。帧数向上取整，
+        # 保证总时长不小于要求的秒数。
         if identify_seconds is None:
             self.identify_frames = MIN_IDENTIFY_FRAMES
         else:
-            self.identify_frames = max(
-                1, int(round(max(0.1, float(identify_seconds)) * 1000)) // FRAME_MS
-            )
+            ms = int(round(max(0.1, float(identify_seconds)) * 1000))
+            self.identify_frames = max(1, -(-ms // FRAME_MS))
         # 「说完了」判断（realtime 模式）：None = 没有 VAD，退回按固定时长切
         self._endpointer = endpointer
         # 播报中判「喊停」的第二个 VAD（和上面那个分开，免得状态互相污染）
@@ -714,6 +718,11 @@ class DeviceSession:
             self._idle_task.cancel()
         if self._heartbeat_task is not None:
             self._heartbeat_task.cancel()
+        # 预热任务和其它后台任务一样收掉：正常断开路径（_loop 返回）不走 _close，
+        # 漏掉会一直挂着（2026-12-13 审查）
+        for task in self._warm_tasks:
+            task.cancel()
+        self._warm_tasks = []
 
     def _on_audio_frame(self, chunk):
         """收到一帧上行音频。
@@ -878,6 +887,9 @@ class DeviceSession:
         await self._cancel_turn()
         if self._ack_task is not None:
             self._ack_task.cancel()
+        # 提醒插进来的话头里也不该有延后的「在呢」（大多数时候到不了这里——
+        # 提醒不会恰好压在唤醒后 0.7 秒内——但取消是对的）
+        self._cancel_wake_gate()
         self._speaking = True
         try:
             self._frames = []
@@ -1085,6 +1097,8 @@ class DeviceSession:
             await self._cancel_turn()
             if self._ack_task is not None:
                 self._ack_task.cancel()
+            # abort 的语义是「别出声」：延后的唤醒应答也不能到点再冒出来
+            self._cancel_wake_gate()
             await self._send({
                 "type": "tts", "state": "stop", "session_id": self.session_id,
             })
@@ -1758,12 +1772,31 @@ class DeviceSession:
         """把唤醒应答的音频先合成进缓存（只留包，不发）。
 
         失败就算了：真正播报时还会再合成一次，不能因为预热失败就没声音。
+        逐包限时：edge-tts 挂住或 ffmpeg 卡死时，这个任务会永远悬着，
+        还经闭包把整个会话钉在内存里——预热是锦上添花，不值得等（2026-12-13 审查）。
         """
+        source = None if self._speak_audio is None else self._speak_audio(self.wake_ack)
+        if source is None:
+            return
         try:
-            async for _packet in self._speak_audio(self.wake_ack):
-                pass
+            while True:
+                try:
+                    await asyncio.wait_for(source.__anext__(), AUDIO_TIMEOUT_SECONDS)
+                except StopAsyncIteration:
+                    return
+        except asyncio.TimeoutError:
+            self.log.warning("唤醒应答预热超时，放弃（真正播报时会重新合成）")
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass
+        finally:
+            close = getattr(source, "aclose", None)
+            if close is not None:
+                try:
+                    await close()
+                except Exception:
+                    pass
 
     async def _close(self):
         self._closed = True

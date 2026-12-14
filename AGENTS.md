@@ -31,6 +31,7 @@
 | `agent/untrusted.py` | 外部资料标注：网页/文件正文进上下文前标成「资料不是指令」（D86） |
 | `agent/shellguard.py` | 危险命令识别：`rm -rf`/关机/`curl\|sh`/动库先复述确认（D86） |
 | `agent/distill.py` | 记忆蒸馏：同主题合并、只重算 summary，深夜/超阈值后台跑（D60） |
+| `agent/egress.py` | 出站审计：LLM 之外的出站（TTS/天气/搜索/高德/生活数据/推送/HA）逐次记账，账本「其它出站」读它（D164） |
 | `agent/profile_miner.py` | 夜间画像提炼：读最近 7 天对话，产出待确认的偏好/习惯候选，习惯会随时间退场（D84/D99） |
 | `agent/docs.py` | 文档知识库编排：来源校验、型号核对、落盘、入库（D105） |
 | `agent/skills.py` | 技能包：`skills/<名字>/SKILL.md` 的发现与加载，只教流程不新增权限（D89） |
@@ -563,6 +564,11 @@ pytest tests -q
   没填就是 `cost=null`（不是 0——「不知道花了多少」和「花了 0 元」不是一回事），前端只说 token；
   网关没返回 usage 的调用记 `no_usage`，汇总里单列，别把 0 混进平均值。
   和思考日志一样是观测数据，不进备份的核心资产，`USAGE_LOG_ENABLED=0` 关掉。
+- **出站审计（D164）**：LLM 之外的每一次主动出网（edge TTS、天气、搜索、抓网页、高德、
+  生活数据、Web Push、HA）在发起处调 `agent/egress.record(kind, host)` → `data/egress.jsonl`，
+  数据账本「其它出站」按「类型 + 域名」聚合计数——`docs/egress.md` 让用户「看账本核对出站」，
+  少记一类账本就自证不了。新增出站点（新工具/新适配器）要打点；kind 用 `egress.KIND_LABELS`
+  里的词。同一待遇：观测数据、写失败静默、`USAGE_LOG_ENABLED=0` 一起关，测试里由 conftest 关。
 
 ### 路由拆分（`api/`，2026-12-01 起）
 
