@@ -41,7 +41,8 @@ def get_memory_tools(memory: Memory, proposals=None):
         _build(
             name="memory_store",
             description=(
-                "存储一条新记忆到家庭记忆库。当用户陈述家庭事实（如'明天交电费''冰箱里还有三个鸡蛋'）时调用。"
+                "存储一条新记忆到家庭记忆库。当用户陈述家庭事实（如'明天交电费''冰箱里还有三个鸡蛋'），"
+                "或说'记一下……''帮我记住……'这类话时调用（即使说的是食品/日用品也先记成记忆）。"
                 "text 为原文；summary 是精简摘要（15 字内），只能删掉原话里的字，不要改写、不要换算日期。"
             ),
             properties={
@@ -53,7 +54,10 @@ def get_memory_tools(memory: Memory, proposals=None):
         ),
         _build(
             name="memory_list",
-            description="列出家庭记忆库最近的记忆（按时间倒序）。用户问'看看记忆''记了什么'时调用。",
+            description=(
+                "列出家庭记忆库最近的记忆（按时间倒序）。"
+                "用户问'看看记忆''有哪些记忆''记过什么事'时调用（只查记忆）。"
+            ),
             properties={
                 "n": {"type": "integer", "description": "返回条数，默认 10"},
             },

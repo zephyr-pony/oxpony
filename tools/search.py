@@ -56,7 +56,7 @@ def get_family_search_tool(memory, items, tasks=None):
         name="family_search",
         description=(
             "一次查完物品清单、家庭记忆和待办任务。"
-            "用户问'X还有几天过期''家里有什么''记过什么''我有哪些提醒'时用这个，"
+            "用户问'我记了哪些东西''我记了什么''家里有什么''记过什么''我有哪些提醒'时用这个，"
             "不要分别调用 item_search / memory_search / task_list。"
             "keyword 留空则列出全部。"
         ),

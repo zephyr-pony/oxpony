@@ -154,6 +154,7 @@ def patch_stream(monkeypatch, lines, captured):
 
     def fake_post(url, json=None, headers=None, timeout=None, stream=False, **kwargs):
         captured["body"] = json
+        captured["headers"] = headers
         return FakeStreamResponse(lines)
 
     monkeypatch.setattr(llm.requests, "post", fake_post)
@@ -330,3 +331,68 @@ def test_stream_without_usage_is_flagged(monkeypatch, tmp_path):
     items = usage.tail(5)
     assert len(items) == 1 and items[0]["no_usage"] is True
     assert items[0]["total"] == 0
+
+
+# ---- CommandCode Provider API 会话 ID（2026-12-23 起必填）----
+
+def test_session_header_sent_and_reused_within_instance(monkeypatch):
+    """每个请求都要带 CommandCode-Session-Id，同一实例默认值稳定复用。"""
+    monkeypatch.setattr(llm, "BASE_URL", "http://example.com/v1")
+    monkeypatch.setattr(llm, "API_KEY", "k")
+    seen = []
+
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
+        seen.append(headers)
+        return FakeResponse({
+            "choices": [{"message": {"role": "assistant", "content": "好"}}]
+        })
+
+    monkeypatch.setattr(llm.requests, "post", fake_post)
+    client = llm.LLM("test-model")
+    messages = [{"role": "user", "content": "hi"}]
+    client.chat_with_tools(messages, tools=[])
+    client.chat_with_tools(messages, tools=[])
+    first = seen[0]["CommandCode-Session-Id"]
+    assert first and len(first) <= 256 and first.isascii()
+    assert seen[1]["CommandCode-Session-Id"] == first
+
+
+def test_session_header_per_conversation_and_ascii_safe(monkeypatch):
+    """传会话种子时按会话隔离；非 ASCII 种子要转成可打印 ASCII。"""
+    monkeypatch.setattr(llm, "BASE_URL", "http://example.com/v1")
+    monkeypatch.setattr(llm, "API_KEY", "k")
+    seen = []
+
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
+        seen.append(headers)
+        return FakeResponse({
+            "choices": [{"message": {"role": "assistant", "content": "好"}}]
+        })
+
+    monkeypatch.setattr(llm.requests, "post", fake_post)
+    client = llm.LLM("test-model")
+    messages = [{"role": "user", "content": "hi"}]
+    client.chat_with_tools(messages, tools=[], session_id="web-a")
+    client.chat_with_tools(messages, tools=[], session_id="web-a")
+    client.chat_with_tools(messages, tools=[], session_id="web-b")
+    client.chat_with_tools(messages, tools=[], session_id="用户-一")
+    client.chat_with_tools(messages, tools=[], session_id="用户-一")
+    sids = [h["CommandCode-Session-Id"] for h in seen]
+    assert sids[0] == sids[1] == "web-a"
+    assert sids[2] == "web-b"
+    assert sids[3] == sids[4]
+    assert sids[3].isascii() and len(sids[3]) <= 256
+    assert sids[3] != sids[0]
+
+
+def test_stream_sends_session_header(monkeypatch):
+    captured = {}
+    client = patch_stream(monkeypatch, [
+        'data: {"choices":[{"delta":{"content":"好"}}]}',
+        "data: [DONE]",
+    ], captured)
+    client.chat_with_tools_stream(
+        [{"role": "user", "content": "hi"}], tools=[],
+        on_delta=lambda _p: None, session_id="conv-stream",
+    )
+    assert captured["headers"]["CommandCode-Session-Id"] == "conv-stream"

@@ -34,8 +34,10 @@ def get_items_tools(items, proposals=None):
             name="item_add",
             description=(
                 "添加一个会过期的物品（食品/药品等）到物品清单。"
-                "用户说'酸奶8月5号过期''鸡蛋下周三到期'这类话时调用。"
-                "没说到期日就留空 expiry_date，不要编日期，也不用先查清单有没有记过。"
+                "用户说'酸奶8月5号过期''鸡蛋下周三到期'这类话时调用；"
+                "用户说'记一下'但没有提到过期/到期时不要用这个，用 memory_store。"
+                "没说到期日就留空 expiry_date，不要编日期，也不用先查清单有没有记过；"
+                "也别说已经过期，只问要不要补充日期。"
                 "expiry_date 有的话必须转成 YYYY-MM-DD 格式（如 2026-08-05）。"
             ),
             properties={
@@ -58,7 +60,10 @@ def get_items_tools(items, proposals=None):
         ),
         _build(
             name="item_list",
-            description="列出全部物品。用户问'我记了哪些东西''物品清单'时调用。",
+            description=(
+                "列出全部物品清单（食品/日用品及到期日）。"
+                "用户问'物品清单''家里有哪些物品''冰箱里有什么'时调用。"
+            ),
             properties={},
             required=[],
             execute=lambda: _fmt_items(items.list_all()),
@@ -67,6 +72,7 @@ def get_items_tools(items, proposals=None):
             name="purchase_search",
             description=(
                 "查某个东西以前买过多少钱：最近几次、最便宜的一次、平均单价、在哪买的。"
+                "只在用户问价格、花销、买东西花了多少钱时用；问记了什么、有哪些东西用 family_search。"
                 "价格只来自小票「记上」时抄下的票面金额；没记过就说没有，不要按市场价猜。"
                 "name 不传就按日期范围汇总所有买东西的钱。days 默认 180 天。"
                 "不同规格的单价不能直接比，回答时带上规格。"

@@ -3,8 +3,10 @@
 配置统一从 config.py 加载（数据源：.env，不入库）。
 配置校验放在实例化时，避免没有 .env 时 import 失败、难以测试。
 """
+import hashlib
 import json
 import time
+import uuid
 
 import requests
 
@@ -32,6 +34,23 @@ except ValueError:
     CHAT_TEMPLATE_KWARGS = {}
 TIMEOUT = 120
 RETRIES = 2
+
+
+def _session_header_value(seed=None, fallback=None):
+    """CommandCode Provider API 的会话 ID 请求头值（2026-12-23 起必填）。
+
+    要求是可打印 ASCII、最长 256 字符。传了 client_id 之类的会话种子就按会话稳定复用；
+    非 ASCII/超长种子取哈希，避免请求头编码失败；没传种子用 LLM 实例自己的 UUID。
+    """
+    raw = str(seed or "").strip()
+    if raw:
+        if len(raw) <= 256 and all(32 <= ord(ch) <= 126 for ch in raw):
+            return raw
+        return "s-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+    sid = str(fallback or "").strip()
+    if sid and len(sid) <= 256 and all(32 <= ord(ch) <= 126 for ch in sid):
+        return sid
+    return uuid.uuid4().hex
 
 
 def _apply_reasoning(body, effort_override=None):
@@ -116,6 +135,18 @@ class LLM:
                 "LLM_BASE_URL / LLM_API_KEY / LLM_MODEL。"
             )
         self.model_name = model_name or MODEL_NAME
+        # 没有会话种子（提醒/蒸馏/后台任务等）时，同一 LLM 实例共用一个会话 ID
+        self.session_id = uuid.uuid4().hex
+
+    def _headers(self, session_id=None):
+        return {
+            "Authorization": f"Bearer {API_KEY}",
+            # commandcode Provider API 从 2026-12-23 00:00 UTC 起强制要求；
+            # 其它网关（aisp / llama.cpp / Strata）会忽略这个头，统一带着省得分叉
+            "CommandCode-Session-Id": _session_header_value(
+                session_id, self.session_id
+            ),
+        }
 
     def chat_with_tools(
         self,
@@ -128,6 +159,7 @@ class LLM:
         on_delta=None,
         model=None,
         reasoning_effort=None,
+        session_id=None,
     ):
         """调用带 tools 参数的接口，返回完整响应 dict（供 agent loop 使用）。
 
@@ -165,7 +197,7 @@ class LLM:
                 resp = requests.post(
                     f"{BASE_URL}/chat/completions",
                     json=body,
-                    headers={"Authorization": f"Bearer {API_KEY}"},
+                    headers=self._headers(session_id),
                     timeout=TIMEOUT,
                     proxies=proxies,
                 )
@@ -200,10 +232,11 @@ class LLM:
 
         raise RuntimeError(f"LLM 请求失败：{last_error}") from last_error
 
-    def chat(self, messages, temperature=0.3, max_tokens=256):
+    def chat(self, messages, temperature=0.3, max_tokens=256, session_id=None):
         """不带工具的对话：看图、单句改写这类场景用。"""
         return self.chat_with_tools(
-            messages, [], temperature=temperature, max_tokens=max_tokens
+            messages, [], temperature=temperature, max_tokens=max_tokens,
+            session_id=session_id,
         )
 
     def chat_with_tools_stream(
@@ -216,6 +249,7 @@ class LLM:
         on_delta=None,
         model=None,
         reasoning_effort=None,
+        session_id=None,
     ):
         """流式版本：拿到一段就回调一段，返回与 chat_with_tools 相同结构。
 
@@ -238,13 +272,15 @@ class LLM:
         proxies = _proxy_map() if _use_proxy() else None
         started = time.monotonic()
         try:
-            result = self._stream_once(body, proxies, on_delta)
+            result = self._stream_once(body, proxies, on_delta, session_id=session_id)
         except Exception as exc:
             # 直连不通就先试代理，代理也不通再回到直连 —— 和 chat_with_tools 一致
             if proxies is None and _proxy_map() and _is_connectivity_error(exc):
                 _note_direct_failure()
                 try:
-                    result = self._stream_once(body, _proxy_map(), on_delta)
+                    result = self._stream_once(
+                        body, _proxy_map(), on_delta, session_id=session_id
+                    )
                 except Exception as proxy_exc:
                     _note_proxy_failure()
                     raise RuntimeError(
@@ -253,7 +289,9 @@ class LLM:
             elif proxies is not None and _is_connectivity_error(exc):
                 _note_proxy_failure()
                 try:
-                    result = self._stream_once(body, None, on_delta)
+                    result = self._stream_once(
+                        body, None, on_delta, session_id=session_id
+                    )
                 except Exception as direct_exc:
                     raise RuntimeError(
                         f"LLM 流式请求失败：{_describe_error(direct_exc)}"
@@ -266,11 +304,11 @@ class LLM:
         )
         return result
 
-    def _stream_once(self, body, proxies, on_delta):
+    def _stream_once(self, body, proxies, on_delta, session_id=None):
         resp = requests.post(
             f"{BASE_URL}/chat/completions",
             json=body,
-            headers={"Authorization": f"Bearer {API_KEY}"},
+            headers=self._headers(session_id),
             timeout=TIMEOUT,
             stream=True,
             proxies=proxies,

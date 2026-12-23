@@ -124,6 +124,10 @@ AGENT_SYSTEM_PROMPT = """你是家庭智能终端助手"小马"，帮家里记�
 再问一句"你要查的是哪件事"，不要顺着可能错的词下结论。
 对话历史里可能有相关上下文，理解"那个""它""还有呢"这类指代时结合历史。
 
+写操作（记事情、加物品、存事实、建提醒、改提醒、完成/取消提醒、设画像）必须调用对应工具；没有调用工具就不能说「已记下」「已完成」「已保存」「已帮你…」。
+信息不全（比如没说日期）时，也先调用工具把已有内容记下（没有的项留空），再问要不要补充。
+用户告诉你家里的新情况（买了什么、放在哪、什么时候要做什么），即使没有说「记一下」，也要先调用最贴近的工具记下来；日期等没说就留空，不要只在嘴上说「已记下」。
+
 打印表格之前先估算版式：按各列宽度加起来，和 A4 可打印宽度比一下（纵向约 17cm、
 左右边距各约 2cm 就按 17cm 算；列宽 1 个单位≈0.2cm，中文按 2 个单位估）。
 超宽时先找出最宽的那几列（长文本、备注列最常见）收窄；收窄后还超，就把工作表
@@ -645,7 +649,9 @@ class Assistant:
             {"role": "user", "content": parts},
         ]
         try:
-            data = self.llm.chat(messages, temperature=0.3, max_tokens=220)
+            data = self.llm.chat(
+                messages, temperature=0.3, max_tokens=220, session_id=client_id
+            )
             reply = (data["choices"][0]["message"].get("content") or "").strip()
         except Exception as exc:
             print(f"⚠️ 看图失败：{exc}")
@@ -950,8 +956,8 @@ class Assistant:
             # 旧通知点进来时任务可能已经被处理/删除：如实说，不要改别的任务
             return (
                 "用户刚收到一条提醒，但任务 #%d 已经不存在了。"
-                "如果他说完成、延期或取消「这条」，先如实告诉他这条提醒已经不在，"
-                "不要改别的任务。" % tid
+                "如果他说完成、延期或取消「这条」，直接如实告诉他这条提醒已经不在，"
+                "不要调用任何工具，也不要改别的任务。" % tid
             )
 
         title = task.get("title") or "这条提醒"
@@ -965,6 +971,8 @@ class Assistant:
             "他说「完成了」「延期」「不用提醒了」时默认指这条；调用 task_complete / "
             "task_update / task_cancel / task_postpone 直接用 task_id=%d，"
             "不要先 task_list，也不要挑别的任务。" % tid,
+            "这是写操作：必须调用对应的任务工具（task_id=%d）才算完成，"
+            "只回复文字不算完成。" % tid,
         ]
         if status == "done":
             lines.append("这条已经完成了：他说完成时如实说明，不要当成新任务。")
@@ -1565,8 +1573,10 @@ class Assistant:
             # 5 轮不够用（2026-11-25 实测在「绕晕了」前刚好卡住）
             max_loops = max(max_loops, 10)
         # 模型要给 run_python 写整段代码，512 会在代码中间截断，
-        # 截断后的半截代码会被当成回复念给用户（2026-11-25 实测）
-        turn_tokens = 2048 if attachment else 512
+        # 截断后的半截代码会被当成回复念给用户（2026-11-25 实测）；
+        # 本地 Qwen4 开思考（reasoning_effort=low）时 512 也会被思考吃光、
+        # 整轮空回复（2026-12-20 评测实测），留 1024 给思考 + 工具/正文。
+        turn_tokens = 2048 if attachment else 1024
         # 思考档位：默认按配置（语音场景是 off）；模型调 set_thinking(true) 后
         # 本轮改成 LLM_THINKING_EFFORT，下一轮用户说话时自然复位（D63）
         effort = None
@@ -1619,13 +1629,14 @@ class Assistant:
                         data = client.chat_with_tools_stream(
                             messages, turn_schemas, on_delta=turn_delta,
                             max_tokens=turn_tokens, reasoning_effort=effort,
+                            session_id=client_id,
                         )
                         if delta_guard is not None:
                             delta_guard.flush()
                     else:
                         data = client.chat_with_tools(
                             messages, turn_schemas, max_tokens=turn_tokens,
-                            reasoning_effort=effort,
+                            reasoning_effort=effort, session_id=client_id,
                         )
                     _log_round(_turn, time.monotonic() - round_started, data)
                 except Exception as exc:
